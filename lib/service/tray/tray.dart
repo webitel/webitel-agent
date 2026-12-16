@@ -1,13 +1,15 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:webitel_desk_track/app/flow.dart';
+import 'package:webitel_desk_track/app/initializer.dart';
 import 'package:webitel_desk_track/config/service.dart';
+import 'package:webitel_desk_track/config/upload.dart';
 import 'package:webitel_desk_track/core/storage/interface.dart';
 import 'package:webitel_desk_track/gen/assets.gen.dart';
+import 'package:webitel_desk_track/presentation/dialog/config_upload.dart';
 import 'package:webitel_desk_track/service/auth/logout.dart';
 import 'package:webitel_desk_track/ws/webitel_socket.dart';
 import '../../core/logger/logger.dart';
@@ -103,8 +105,10 @@ class TrayService with TrayListener {
       MenuItem.separator(),
       MenuItem(key: 'open', label: 'Open'),
       MenuItem.separator(),
-      MenuItem(key: 'upload_config', label: 'Upload Configuration'),
-      MenuItem.separator(),
+      if (AppConfig.pinnedServer == null) ...[
+        MenuItem(key: 'upload_config', label: 'Upload Configuration'),
+        MenuItem.separator(),
+      ],
       MenuItem(key: 'logout', label: 'Logout'),
       MenuItem.separator(),
       MenuItem(key: 'close', label: 'Close'),
@@ -136,23 +140,59 @@ class TrayService with TrayListener {
     await AppFlow.instance.interactiveRelogin();
   }
 
+  bool _uploading = false;
+
   /// Opens file picker to manually update app configuration via JSON
   Future<void> _handleUploadConfig() async {
+    if (_uploading) return;
+    _uploading = true;
     try {
-      final file = await openFile(
-        acceptedTypeGroups: [
-          XTypeGroup(label: 'JSON', extensions: ['json']),
-        ],
-      );
-      if (file != null) {
-        final content = await File(file.path).readAsString();
-        await AppConfig.save(jsonDecode(content));
-        await AppConfig.load();
-        if (onConfigUploaded != null) await onConfigUploaded!();
-      }
+      await _uploadConfig();
     } catch (e, s) {
       logger.error('[TrayService] Config upload failed:', e, s);
+    } finally {
+      _uploading = false;
     }
+  }
+
+  Future<void> _uploadConfig() async {
+    final file = await openFile(
+      acceptedTypeGroups: [
+        XTypeGroup(label: 'JSON', extensions: ['json']),
+      ],
+    );
+    if (file == null) return;
+
+    await AppFlow.instance.showWindow();
+    final context =
+        navigatorKey.currentContext ?? setupNavigatorKey.currentContext;
+    if (context == null || !context.mounted) {
+      logger.error('[TrayService] No window to confirm the config upload');
+      return;
+    }
+    final String content;
+    try {
+      content = await File(file.path).readAsString();
+    } on FileSystemException catch (e) {
+      logger.warn('[TrayService] Config file could not be read: $e');
+      if (context.mounted) {
+        await showConfigRejected(context, const ['the file could not be read']);
+      }
+      return;
+    }
+    if (!context.mounted) return;
+
+    final saved = await uploadConfig(
+      content,
+      reject: (errors) => showConfigRejected(context, errors),
+      confirm:
+          (server, replaces) =>
+              confirmConfigServer(context, server: server, replaces: replaces),
+      save: AppConfig.save,
+    );
+    if (!saved) return;
+    await AppConfig.load();
+    if (onConfigUploaded != null) await onConfigUploaded!();
   }
 
   void _setStatus(String status) async {
