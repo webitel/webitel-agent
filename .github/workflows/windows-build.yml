@@ -40,6 +40,11 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Test the server policy read
+        # Reads HKLM\SOFTWARE\Policies through win32; needs real Windows and an
+        # elevated shell, which only this runner has.
+        run: flutter test test/config/policy_windows_test.dart
+
       - name: Build Windows release
         # MSVC 14.5x (VS 2026 on windows-latest) turns the experimental coroutine
         # deprecation into a hard error; flutter_inappwebview_windows still
