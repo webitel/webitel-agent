@@ -78,9 +78,19 @@ All three tracks are sent as RTP streams to the recording server (`StreamRecorde
 
 The app reads `config.json` from its application-support directory. Without it the app starts
 in setup mode: use **Upload Configuration** in the system tray to pick the file; it is copied to
-the path below. Uploading a config restarts the app's services with it, no relaunch needed; if
-it points to a different server, the agent is signed out and the login page for that server
-opens.
+the path below. The file is checked first (structure, `https://` server only) and the app shows
+the server address and asks for confirmation before applying it. Uploading a config restarts the
+app's services with it, no relaunch needed; if it points to a different server, the agent is
+signed out and the login page for that server opens. A config already on disk is refused only
+for its server or for fields the app cannot read (other mistakes are logged), so an upload may
+refuse a file that still runs from disk; the setup page shows why a config was refused.
+
+On Windows an administrator can pin the server so agents cannot change it: set the string value
+`ServerUrl` (an `https://` address) under `HKLM\SOFTWARE\Policies\Webitel\DeskTrack`, for
+example through Group Policy, Intune or
+`reg add HKLM\SOFTWARE\Policies\Webitel\DeskTrack /v ServerUrl /t REG_SZ /d https://your-host.webitel.com /f`.
+The pinned server overrides `server.baseUrl`, the app starts even without `config.json`, and
+**Upload Configuration** is hidden. Restart the app after changing the value.
 
 | Platform | Path |
 | --- | --- |
@@ -120,11 +130,11 @@ opens.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `server.baseUrl` | string | — | Base URL of the Webitel server |
+| `server.baseUrl` | string | — | Base URL of the Webitel server, `https://` only |
 | `telemetry.level` | string | `info` | Minimum log level: `debug`, `info`, `warn`, `error` |
 | `telemetry.console` | bool | `true` | Print logs to stdout |
 | `telemetry.file.enabled` | bool | `false` | Write logs to a file |
-| `telemetry.file.path` | string | — | Log file path, relative to the user's Documents folder |
+| `telemetry.file.path` | string | `logs/app.log` | Only the file name (`*.log`) is used; the file is always written to `logs\` in the user's Documents folder, and an invalid name falls back to `app.log` |
 | `telemetry.opentelemetry.enabled` | bool | `false` | Enable OTel export |
 | `telemetry.opentelemetry.endpoint` | string | — | OTel collector address (HTTP/gRPC) |
 | `telemetry.opentelemetry.serviceName` | string | — | Service name tag in the OTel export |

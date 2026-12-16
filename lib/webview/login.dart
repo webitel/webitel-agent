@@ -8,6 +8,7 @@ import 'package:webitel_desk_track/core/logger/logger.dart';
 import 'package:webitel_desk_track/core/storage/interface.dart';
 import 'package:webitel_desk_track/presentation/theme/defaults.dart';
 import 'package:webitel_desk_track/presentation/theme/text_style.dart';
+import 'package:webitel_desk_track/webview/server_bar.dart';
 
 class LoginWebView extends StatefulWidget {
   final String url;
@@ -55,6 +56,13 @@ class _LoginWebViewState extends State<LoginWebView> {
   bool _hasError = false;
   bool _tokenHandled = false;
   String? _rejectedToken;
+  late Uri _page = Uri.parse(widget.url);
+
+  void _showPage(WebUri? url) {
+    final uri = url == null ? null : Uri.tryParse(url.toString());
+    if (uri == null || uri.host.isEmpty || !mounted) return;
+    setState(() => _page = uri);
+  }
 
   @override
   void initState() {
@@ -69,14 +77,21 @@ class _LoginWebViewState extends State<LoginWebView> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-      body: FutureBuilder<WebViewEnvironment?>(
-        future: _environment,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return _buildWebView(snapshot.data);
-        },
+      body: Column(
+        children: [
+          ServerBar(uri: _page),
+          Expanded(
+            child: FutureBuilder<WebViewEnvironment?>(
+              future: _environment,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                return _buildWebView(snapshot.data);
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -102,6 +117,7 @@ class _LoginWebViewState extends State<LoginWebView> {
             _controller = controller;
           },
           onLoadStart: (controller, url) async {
+            _showPage(url);
             _loading = true;
             setState(() {});
 
@@ -110,6 +126,7 @@ class _LoginWebViewState extends State<LoginWebView> {
             }
           },
           onLoadStop: (controller, url) async {
+            _showPage(url);
             _loading = false;
             _hasError = false;
             setState(() {});

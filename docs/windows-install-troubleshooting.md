@@ -139,7 +139,7 @@ MSIX deployment events are also in **Event Viewer** under
 **App runtime log** (after install, to see how far the app got on launch):
 
 ```powershell
-Get-Content "$env:APPDATA\com.example\webitel_desk_track\logs\app.log" -Tail 50 -Wait
+Get-Content "$([Environment]::GetFolderPath('MyDocuments'))\logs\app.log" -Tail 50 -Wait
 ```
 
 Look for `[WS_CONN] ESTABLISHED` / `[SOCKET] AUTH_COMPLETED` (started and signed
@@ -159,5 +159,5 @@ On the target machine, confirm:
 - [ ] The executable is not quarantined by AV.
 
 If it still fails, collect the app log from
-`%APPDATA%\com.example\webitel_desk_track\logs\` — the startup lines show how far
+`Documents\logs\` of the agent's profile — the startup lines show how far
 it got.

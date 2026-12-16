@@ -11,6 +11,9 @@ import 'package:webitel_desk_track/service/tray/tray.dart';
 import 'package:window_manager/window_manager.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+// Its own key: sharing navigatorKey would keep the setup page's route when
+// runApp swaps in AppRoot after an upload.
+final GlobalKey<NavigatorState> setupNavigatorKey = GlobalKey<NavigatorState>();
 
 class AppInitializer {
   static Future<void> run() async {
@@ -53,6 +56,12 @@ class AppInitializer {
 
   static String? _activeBaseUrl;
 
+  // No active server (fresh install, rejected config): a stored token may
+  // belong to any server, so it must not go to this one.
+  @visibleForTesting
+  static bool uploadChangesServer(String? previous, String uploaded) =>
+      previous == null || !AppConfig.sameServer(previous, uploaded);
+
   // Every upload restarts the services: they hold the server URLs and the
   // connection of the config they started with. A different server is another
   // environment, where the stored token and agent id mean nothing: drop them so
@@ -67,9 +76,7 @@ class AppInitializer {
     }
     await logger.init(uploaded);
 
-    final previous = _activeBaseUrl;
-    final serverChanged =
-        previous != null && !AppConfig.sameServer(previous, uploaded.baseUrl);
+    final serverChanged = uploadChangesServer(_activeBaseUrl, uploaded.baseUrl);
     _activeBaseUrl = uploaded.baseUrl;
     await _restartApp(clearSession: serverChanged);
   }
@@ -182,9 +189,13 @@ class MissingConfigRoot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    return MaterialApp(
+      navigatorKey: setupNavigatorKey,
       debugShowCheckedModeBanner: false,
-      home: MissingConfigPage(),
+      home: MissingConfigPage(
+        errors: AppConfig.loadErrors,
+        pinned: AppConfig.pinnedServer != null,
+      ),
     );
   }
 }

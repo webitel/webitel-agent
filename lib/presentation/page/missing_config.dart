@@ -2,7 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:webitel_desk_track/presentation/theme/text_style.dart';
 
 class MissingConfigPage extends StatelessWidget {
-  const MissingConfigPage({super.key});
+  final List<String> errors;
+  final bool pinned;
+
+  const MissingConfigPage({
+    super.key,
+    this.errors = const [],
+    this.pinned = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -21,13 +28,25 @@ class MissingConfigPage extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
-              'Configuration file not found',
+              errors.isEmpty
+                  ? 'Configuration file not found'
+                  : 'Configuration is not valid',
               style: AppTextStyles.captureTitle,
               textAlign: TextAlign.center,
             ),
+            for (final error in errors.take(5)) ...[
+              const SizedBox(height: 8),
+              Text(
+                error,
+                style: AppTextStyles.captureSubtitle,
+                textAlign: TextAlign.center,
+              ),
+            ],
             const SizedBox(height: 12),
             Text(
-              'Please upload the configuration file via the tray to continue.',
+              pinned
+                  ? 'Please contact your administrator.'
+                  : 'Please upload the configuration file via the tray to continue.',
               style: AppTextStyles.captureSubtitle,
               textAlign: TextAlign.center,
             ),
