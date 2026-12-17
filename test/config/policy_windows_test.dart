@@ -87,22 +87,108 @@ void main() {
     expect(configFileProblem(r'\\server\share\config.json'), isNull);
   });
 
-  test('network paths are told apart from local ones', () {
-    expect(isRemotePath(r'\\server\share\config.json'), isTrue);
-    expect(isRemotePath(r'C:\ProgramData\Webitel\config.json'), isFalse);
+  group('as a standard user', () {
+    setUp(() => isAdmin = () => false);
+    tearDown(() => isAdmin = runningAsAdmin);
+
+    Future<void> icacls(List<String> args) async {
+      final result = await Process.run('icacls', args);
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+    }
+
+    // A folder under C:\Windows: administrators lack delete-child and
+    // permission rights on C:\Windows, unlike on C:\ProgramData.
+    Future<File> lockedFile({
+      String folderOwner = '*S-1-5-18',
+      List<String> folderGrants = const [],
+    }) async {
+      final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+      final dir = Directory(
+        '$root\\desk-test-${DateTime.now().microsecondsSinceEpoch}',
+      )..createSync();
+      final file = File('${dir.path}\\config.json')..writeAsStringSync('{}');
+      addTearDown(() async {
+        await Process.run('takeown', ['/f', dir.path, '/r', '/d', 'y']);
+        await Process.run('icacls', [dir.path, '/reset', '/t', '/c']);
+        dir.deleteSync(recursive: true);
+      });
+      // Owners first: once the ACL is locked this shell can't change them.
+      await icacls([dir.path, '/setowner', '*S-1-5-18', '/t']);
+      await icacls([dir.path, '/setowner', folderOwner]);
+      await icacls([
+        dir.path,
+        '/inheritance:r',
+        '/grant:r',
+        '*S-1-5-18:(OI)(CI)F',
+        '*S-1-5-32-545:(OI)(CI)RX',
+        ...folderGrants,
+      ]);
+      return file;
+    }
+
+    test('a correctly locked file passes every check', () async {
+      final file = await lockedFile();
+      expect(userCanModify(file.path), isNull);
+      expect(notOwnedByAdmins(file.path), isNull);
+      expect(linkOnPath(file.path), isNull);
+      expect(configFileProblem(file.path), isNull);
+    });
+
+    test('a right on a folder above the file is found', () async {
+      final file = await lockedFile(folderGrants: ['*S-1-5-32-545:(WDAC)']);
+      expect(
+        userCanModify(file.path),
+        '${file.parent.path} (change permissions)',
+      );
+      expect(configFileProblem(file.path), contains('can be changed'));
+    });
+
+    test('a folder owned by a user is found', () async {
+      final user = Platform.environment['USERNAME']!;
+      final file = await lockedFile(folderOwner: user);
+      expect(notOwnedByAdmins(file.path), startsWith('${file.parent.path} '));
+      expect(configFileProblem(file.path), contains('not owned'));
+    });
+
+    test('a network path is refused', () {
+      expect(isRemotePath(r'\\server\share\config.json'), isTrue);
+      expect(isRemotePath(r'C:\ProgramData\Webitel\config.json'), isFalse);
+      expect(
+        configFileProblem(r'\\server\share\config.json'),
+        contains('local drive'),
+      );
+    });
+
+    test('a junction on the path is refused', () async {
+      final base = Directory.systemTemp.createTempSync('desk-link');
+      addTearDown(() => base.deleteSync(recursive: true));
+      final target = Directory('${base.path}\\target')..createSync();
+      File('${target.path}\\config.json').writeAsStringSync('{}');
+      final link = '${base.path}\\link';
+      final made = await Process.run('cmd', [
+        '/c',
+        'mklink',
+        '/J',
+        link,
+        target.path,
+      ]);
+      expect(made.exitCode, 0, reason: '${made.stdout}${made.stderr}');
+      expect(linkOnPath('$link\\config.json'), link);
+      expect(configFileProblem('$link\\config.json'), contains('link'));
+    });
   });
 
   test('a file this user created can be modified', () {
     final dir = Directory.systemTemp.createTempSync('desk-modify');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}\\config.json')..writeAsStringSync('{}');
-    expect(userCanModify(file.path), isTrue);
+    expect(userCanModify(file.path), isNotNull);
   });
 
   test('a system file cannot be modified, even from an elevated shell', () {
     final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
     final file = File('$root\\System32\\kernel32.dll');
-    expect(userCanModify(file.path), isFalse);
+    expect(userCanModify(file.path), isNull);
     expect(notOwnedByAdmins(file.path), isNull);
     expect(file.existsSync(), isTrue);
   });
@@ -114,6 +200,9 @@ void main() {
     final user = Platform.environment['USERNAME']!;
     final set = await Process.run('icacls', [file.path, '/setowner', user]);
     expect(set.exitCode, 0, reason: '${set.stdout}${set.stderr}');
-    expect(notOwnedByAdmins(file.path), file.path);
+    expect(
+      notOwnedByAdmins(file.path),
+      startsWith('${file.path} (owner S-1-5-21-'),
+    );
   });
 }

@@ -238,8 +238,8 @@ class AppConfig {
     }
     final problem = fileProblem(path);
     if (problem != null) {
-      return 'the configuration file set by the administrator $problem; '
-          'only administrators may be able to change it: $path';
+      return 'the configuration file set by the administrator ($path) '
+          '$problem';
     }
     return null;
   }

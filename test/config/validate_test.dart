@@ -394,15 +394,25 @@ void main() {
 
       test('is true for the agent\'s own file', () {
         final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
-        expect(policy.configFileProblem(file.path), contains('can be changed'));
+        expect(
+          policy.configFileProblem(file.path),
+          'can be changed by this user',
+        );
       });
 
-      test('is false for a read-only file', () {
-        final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
-        Process.runSync('chmod', ['444', file.path]);
-        expect(policy.userCanModify(file.path), isFalse);
-        expect(file.readAsStringSync(), '{}');
-      }, skip: Platform.isWindows ? 'covered by policy_windows_test' : null);
+      test(
+        'is false for a read-only file',
+        () {
+          final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
+          Process.runSync('chmod', ['444', file.path]);
+          expect(policy.configFileProblem(file.path), isNull);
+          expect(file.readAsStringSync(), '{}');
+        },
+        skip:
+            Platform.environment['USER'] == 'root'
+                ? 'root writes anything'
+                : null,
+      );
     },
   );
 }

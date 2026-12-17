@@ -53,11 +53,16 @@ String? configFileProblem(String path) {
   if (!Platform.isWindows) {
     return _canAppend(path) ? 'can be changed by this user' : null;
   }
-  if (runningAsAdmin()) return null;
+  if (isAdmin()) return null;
   if (isRemotePath(path)) return 'must be on a local drive';
+  final link = linkOnPath(path);
+  if (link != null) return 'is reached through a link: $link';
   final untrusted = notOwnedByAdmins(path);
-  if (untrusted != null) return 'is in a location not owned by administrators';
-  if (userCanModify(path)) return 'can be changed by this user';
+  if (untrusted != null) {
+    return 'is in a location not owned by administrators: $untrusted';
+  }
+  final writable = userCanModify(path);
+  if (writable != null) return 'can be changed by this user: $writable';
   return null;
 }
 
@@ -93,6 +98,7 @@ final _isUserAnAdmin = DynamicLibrary.open(
 ).lookupFunction<Int32 Function(), int Function()>('IsUserAnAdmin');
 
 const _seFileObject = 1;
+const _invalidAttributes = 0xFFFFFFFF;
 const _adminOwners = {
   'S-1-5-18', // SYSTEM
   'S-1-5-32-544', // Administrators
@@ -101,6 +107,9 @@ const _adminOwners = {
 
 @visibleForTesting
 bool runningAsAdmin() => _isUserAnAdmin() != 0;
+
+@visibleForTesting
+bool Function() isAdmin = runningAsAdmin;
 
 @visibleForTesting
 bool isRemotePath(String path) {
@@ -127,11 +136,27 @@ List<String> _withFolders(String path) {
   }
 }
 
+// A junction or symlink could point the checked path somewhere else.
+@visibleForTesting
+String? linkOnPath(String path) => using((arena) {
+  for (final entry in _withFolders(path)) {
+    final attributes = GetFileAttributes(entry.toNativeUtf16(allocator: arena));
+    if (attributes != _invalidAttributes &&
+        attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0) {
+      return entry;
+    }
+  }
+  return null;
+});
+
 // A folder a user owns can be swapped even if its ACL looks right.
 @visibleForTesting
 String? notOwnedByAdmins(String path) {
   for (final entry in _withFolders(path)) {
-    if (!_adminOwners.contains(_ownerSid(entry))) return entry;
+    final owner = _ownerSid(entry);
+    if (!_adminOwners.contains(owner)) {
+      return '$entry (owner ${owner ?? 'unreadable'})';
+    }
   }
   return null;
 }
@@ -161,11 +186,11 @@ String? _ownerSid(String path) => using((arena) {
   }
 });
 
-// Whether this user could edit, replace or re-permission the file. CreateFile
-// fails if any requested right is missing, so each right is asked for alone.
+// Where and how this user could edit, replace or re-permission the file. Each
+// right is asked for alone: CreateFile fails if any requested one is missing.
 @visibleForTesting
-bool userCanModify(String path) {
-  if (!Platform.isWindows) return _canAppend(path);
+String? userCanModify(String path) {
+  if (!Platform.isWindows) return _canAppend(path) ? path : null;
   return using((arena) {
     bool opens(String target, int access, [int flags = 0]) {
       final handle = CreateFile(
@@ -185,23 +210,32 @@ bool userCanModify(String path) {
       return true;
     }
 
-    const fileRights = [
-      FILE_WRITE_DATA,
-      FILE_APPEND_DATA,
-      FILE_WRITE_ATTRIBUTES,
-      WRITE_DAC,
-      WRITE_OWNER,
-      DELETE,
-    ];
+    const fileRights = {
+      FILE_WRITE_DATA: 'write',
+      FILE_APPEND_DATA: 'append',
+      FILE_WRITE_ATTRIBUTES: 'change attributes',
+      WRITE_DAC: 'change permissions',
+      WRITE_OWNER: 'take ownership',
+      DELETE: 'delete',
+    };
     // The drive root is skipped: only administrators control it.
-    const folderRights = [FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER];
+    const folderRights = {
+      FILE_DELETE_CHILD: 'delete files in it',
+      WRITE_DAC: 'change permissions',
+      WRITE_OWNER: 'take ownership',
+    };
+    for (final MapEntry(key: right, value: name) in fileRights.entries) {
+      if (opens(path, right)) return '$path ($name)';
+    }
     final folders = _withFolders(path).skip(1).toList()..removeLast();
-    return fileRights.any((right) => opens(path, right)) ||
-        folders.any(
-          (folder) => folderRights.any(
-            (right) => opens(folder, right, FILE_FLAG_BACKUP_SEMANTICS),
-          ),
-        );
+    for (final folder in folders) {
+      for (final MapEntry(key: right, value: name) in folderRights.entries) {
+        if (opens(folder, right, FILE_FLAG_BACKUP_SEMANTICS)) {
+          return '$folder ($name)';
+        }
+      }
+    }
+    return null;
   });
 }
 
