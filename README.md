@@ -85,11 +85,11 @@ signed out and the login page for that server opens. A config already on disk is
 for its server or for fields the app cannot read (other mistakes are logged), so an upload may
 refuse a file that still runs from disk; the setup page shows why a config was refused.
 
-On Windows an administrator can pin the server so agents cannot change it: set the string value
-`ServerUrl` (an `https://` address) under `HKLM\SOFTWARE\Policies\Webitel\DeskTrack`, for
-example through Group Policy or Intune. The pinned server overrides `server.baseUrl`, the app
-starts even without `config.json`, and **Upload Configuration** is hidden. Restart the app after
-changing the value. This is optional; setup steps are in [docs/server-policy.md](docs/server-policy.md).
+On Windows an administrator can take over the configuration with registry values under
+`HKLM\SOFTWARE\Policies\Webitel\DeskTrack` (Group Policy, Intune or `reg add`): `ConfigFile`, the
+full path of a `config.json` only administrators can change, replaces the agent's file entirely;
+`ServerUrl` pins only the server. With either set, **Upload Configuration** is hidden. Both are
+optional; setup steps are in [docs/server-policy.md](docs/server-policy.md).
 
 | Platform | Path |
 | --- | --- |
