@@ -51,6 +51,8 @@ New-Item -ItemType Directory -Path $dir -Force | Out-Null
 Copy-Item .\config.json "$dir\config.json"
 # Administrators and SYSTEM may change it; everyone else may only read it.
 icacls $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'
+# Owned by the Administrators group, not by the account that ran this.
+icacls "$env:ProgramData\Webitel" /setowner '*S-1-5-32-544' /T /C
 ```
 
 The same `config.json` format as the agent's file is used (see the
@@ -61,7 +63,7 @@ The same `config.json` format as the agent's file is used (see the
 One machine (elevated command prompt):
 
 ```
-reg add "HKLM\SOFTWARE\Policies\Webitel\DeskTrack" /v ConfigFile /t REG_EXPAND_SZ /d "%ProgramData%\Webitel\DeskTrack\config.json" /f /reg:64
+reg add "HKLM\SOFTWARE\Policies\Webitel\DeskTrack" /v ConfigFile /t REG_SZ /d "C:\ProgramData\Webitel\DeskTrack\config.json" /f /reg:64
 ```
 
 Group Policy: **Computer Configuration → Preferences → Windows Settings →
@@ -86,8 +88,9 @@ administrator and restart DeskTrack on the machine.
 | Data | the server address, `https://` only, e.g. `https://your-host.webitel.com` |
 
 The server from the registry is used instead of `server.baseUrl`; the other
-settings still come from the agent's `config.json`, which the agent can edit.
-If `ConfigFile` is set too, `ServerUrl` overrides the server in that file.
+settings still come from the agent's `config.json`, which the agent can edit;
+without that file the app starts with default settings. If `ConfigFile` is set
+too, `ServerUrl` overrides the server in that file.
 
 ```
 reg add "HKLM\SOFTWARE\Policies\Webitel\DeskTrack" /v ServerUrl /t REG_SZ /d https://your-host.webitel.com /f /reg:64
@@ -108,6 +111,8 @@ New-Item -ItemType Directory -Path $dir -Force | Out-Null
 { "server": { "baseUrl": "https://your-host.webitel.com" } }
 '@ | Set-Content -Path "$dir\config.json" -Encoding UTF8
 icacls $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX'
+# Owned by the Administrators group, not by the account that ran this.
+icacls "$env:ProgramData\Webitel" /setowner '*S-1-5-32-544' /T /C
 
 $key = 'HKLM:\SOFTWARE\Policies\Webitel\DeskTrack'
 New-Item -Path $key -Force | Out-Null
@@ -147,8 +152,9 @@ the agent's profile) has it in an `[AppConfig] Configuration rejected` line.
 | *the configuration file set by the administrator (…ConfigFile) must be a full path* | Set `ConfigFile` to a full path such as `C:\ProgramData\Webitel\DeskTrack\config.json`, as a string value. |
 | *the configuration file set by the administrator was not found* | Copy the file to that path, or fix the path. |
 | *… must be on a local drive* | Copy the file to a local folder such as `C:\ProgramData\Webitel\DeskTrack` (Group Policy: **Preferences → Files**). |
-| *… is in a location not owned by administrators* | A folder on the path was created by a user. Remove it and create it again from an elevated shell, as in step 1. |
-| *… can be changed by this user* | The agent's account may write, delete or re-permission the file or a folder above it. Apply the `icacls` command from step 1. |
+| *… is in a location not owned by administrators: (path) (owner …)* | The named file or folder is owned by a user account. Run `icacls "C:\ProgramData\Webitel" /setowner *S-1-5-32-544 /T /C` from an elevated prompt. |
+| *… is reached through a link* | A folder on the path is a junction or symbolic link. Replace it with a real folder. |
+| *… can be changed by this user: (path) (right)* | The agent's account has that right on the named file or folder. Apply the `icacls` commands from step 1. |
 | *the server set by the administrator (…ServerUrl) must be an https:// address* | Fix `ServerUrl`. |
 | a field name, e.g. *"webrtc.iceTransportPolicy" must be "all" or "relay"* | Fix that field in the administrator's file. |
 
