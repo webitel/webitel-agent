@@ -40,7 +40,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Test the server policy read
+      - name: Test the administrator policies
         # Reads HKLM\SOFTWARE\Policies through win32; needs real Windows and an
         # elevated shell, which only this runner has.
         run: flutter test test/config/policy_windows_test.dart
