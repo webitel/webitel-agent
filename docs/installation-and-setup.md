@@ -41,15 +41,9 @@ You can also swap in an updated file later without restarting via **Upload
 configuration** in the system tray. The app accepts only an `https://` server and
 shows the server address for confirmation before applying the file.
 
-To stop agents from changing the server, pin it for all users of the machine
-(administrator rights required), e.g. through Group Policy or Intune, or:
-
-```
-reg add HKLM\SOFTWARE\Policies\Webitel\DeskTrack /v ServerUrl /t REG_SZ /d https://your-host.webitel.com /f
-```
-
-The pinned server overrides `server.baseUrl`, and **Upload configuration**
-disappears from the tray after the next app start.
+To stop agents from changing the server, an administrator can pin it for all
+users of the machine with a registry policy (Group Policy, Intune or `reg add`).
+This is optional; see [Pinning the server](server-policy.md).
 
 ---
 
