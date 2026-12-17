@@ -82,6 +82,16 @@ void main() {
     expect(readConfigPolicy(), '$data\\Webitel\\DeskTrack\\config.json');
   });
 
+  test('the CI shell runs as an administrator, so files are not checked', () {
+    expect(runningAsAdmin(), isTrue);
+    expect(configFileProblem(r'\\server\share\config.json'), isNull);
+  });
+
+  test('network paths are told apart from local ones', () {
+    expect(isRemotePath(r'\\server\share\config.json'), isTrue);
+    expect(isRemotePath(r'C:\ProgramData\Webitel\config.json'), isFalse);
+  });
+
   test('a file this user created can be modified', () {
     final dir = Directory.systemTemp.createTempSync('desk-modify');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -93,6 +103,17 @@ void main() {
     final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
     final file = File('$root\\System32\\kernel32.dll');
     expect(userCanModify(file.path), isFalse);
+    expect(notOwnedByAdmins(file.path), isNull);
     expect(file.existsSync(), isTrue);
+  });
+
+  test('a file owned by the user is reported with its path', () async {
+    final dir = Directory.systemTemp.createTempSync('desk-owner');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}\\config.json')..writeAsStringSync('{}');
+    final user = Platform.environment['USERNAME']!;
+    final set = await Process.run('icacls', [file.path, '/setowner', user]);
+    expect(set.exitCode, 0, reason: '${set.stdout}${set.stderr}');
+    expect(notOwnedByAdmins(file.path), file.path);
   });
 }

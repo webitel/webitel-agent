@@ -38,7 +38,7 @@ class AppConfig {
   static String? Function() configPolicy = policy.readConfigPolicy;
 
   @visibleForTesting
-  static bool Function(String path) canModify = policy.userCanModify;
+  static String? Function(String path) fileProblem = policy.configFileProblem;
 
   // Server pinned by an administrator; the file's server.baseUrl is ignored.
   static String? get pinnedServer => _pinnedServer;
@@ -61,7 +61,7 @@ class AppConfig {
   static void resetForTest() {
     serverPolicy = () => null;
     configPolicy = () => null;
-    canModify = policy.userCanModify;
+    fileProblem = policy.configFileProblem;
     _cache = null;
     _pinnedServer = null;
     _managedFile = null;
@@ -119,11 +119,13 @@ class AppConfig {
           managedPath != null
               ? AppConfigModel.validate(json)
               : AppConfigModel.validateServer(json);
-      if (errors.isNotEmpty && _pinnedServer != null && json is Map) {
+      final serverErrors = AppConfigModel.validateServer(json);
+      if (serverErrors.isNotEmpty && _pinnedServer != null && json is Map) {
         errors = [
           'the server set by the administrator '
               '(HKLM\\${policy.policyKey}\\${policy.serverPolicyValue}) '
               'must be an https:// address',
+          ...errors.where((error) => !serverErrors.contains(error)),
         ];
       }
       if (errors.isNotEmpty) {
@@ -234,9 +236,10 @@ class AppConfig {
       return 'the configuration file set by the administrator was not found: '
           '$path';
     }
-    if (canModify(path)) {
-      return 'the configuration file set by the administrator can be changed '
-          'by this user; only administrators may write to it: $path';
+    final problem = fileProblem(path);
+    if (problem != null) {
+      return 'the configuration file set by the administrator $problem; '
+          'only administrators may be able to change it: $path';
     }
     return null;
   }

@@ -294,7 +294,7 @@ void main() {
       File(
         agentFile,
       ).writeAsStringSync(jsonEncode(withServer('https://agent.example.com')));
-      AppConfig.canModify = (_) => false;
+      AppConfig.fileProblem = (_) => null;
     });
     tearDown(() => dir.deleteSync(recursive: true));
 
@@ -341,7 +341,8 @@ void main() {
     test('a file the agent can change is refused', () async {
       final path = adminFile(validConfig());
       AppConfig.configPolicy = () => path;
-      AppConfig.canModify = (p) => p == path;
+      AppConfig.fileProblem =
+          (p) => p == path ? 'can be changed by this user' : null;
 
       expect(await AppConfig.load(customPath: agentFile), isNull);
       expect(AppConfig.loadErrors.single, contains('can be changed'));
@@ -358,30 +359,50 @@ void main() {
       expect(AppConfig.loadErrors.single, contains('iceTransportPolicy'));
     });
 
+    test('with a pinned server, other mistakes keep their own text', () async {
+      final config = validConfig();
+      config['webrtc']['iceTransportPolicy'] = 'nearest';
+      AppConfig.configPolicy = () => adminFile(config);
+      AppConfig.serverPolicy = () => 'https://pinned.example.com';
+
+      expect(await AppConfig.load(customPath: agentFile), isNull);
+      expect(AppConfig.loadErrors.single, contains('iceTransportPolicy'));
+
+      AppConfig.serverPolicy = () => 'http://pinned.example.com';
+      expect(await AppConfig.load(customPath: agentFile), isNull);
+      expect(AppConfig.loadErrors, hasLength(2));
+      expect(AppConfig.loadErrors.first, contains('ServerUrl'));
+      expect(AppConfig.loadErrors.last, contains('iceTransportPolicy'));
+    });
+
     test('nothing can be saved over it', () async {
       AppConfig.configPolicy = () => adminFile(validConfig());
       expect(() => AppConfig.save(validConfig()), throwsStateError);
     });
   });
 
-  group('userCanModify', () {
-    late Directory dir;
-    setUp(() => dir = Directory.systemTemp.createTempSync('desk-modify'));
-    tearDown(() {
-      Process.runSync('chmod', ['-R', 'u+w', dir.path]);
-      dir.deleteSync(recursive: true);
-    });
+  group(
+    'configFileProblem on macOS and Linux',
+    skip: Platform.isWindows ? 'see policy_windows_test.dart' : null,
+    () {
+      late Directory dir;
+      setUp(() => dir = Directory.systemTemp.createTempSync('desk-modify'));
+      tearDown(() {
+        Process.runSync('chmod', ['-R', 'u+w', dir.path]);
+        dir.deleteSync(recursive: true);
+      });
 
-    test('is true for the agent\'s own file', () {
-      final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
-      expect(policy.userCanModify(file.path), isTrue);
-    });
+      test('is true for the agent\'s own file', () {
+        final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
+        expect(policy.configFileProblem(file.path), contains('can be changed'));
+      });
 
-    test('is false for a read-only file', () {
-      final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
-      Process.runSync('chmod', ['444', file.path]);
-      expect(policy.userCanModify(file.path), isFalse);
-      expect(file.readAsStringSync(), '{}');
-    }, skip: Platform.isWindows ? 'covered by policy_windows_test' : null);
-  });
+      test('is false for a read-only file', () {
+        final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
+        Process.runSync('chmod', ['444', file.path]);
+        expect(policy.userCanModify(file.path), isFalse);
+        expect(file.readAsStringSync(), '{}');
+      }, skip: Platform.isWindows ? 'covered by policy_windows_test' : null);
+    },
+  );
 }

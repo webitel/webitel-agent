@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
 import 'package:win32/win32.dart';
 import 'package:webitel_desk_track/core/logger/logger.dart';
 
@@ -46,8 +47,123 @@ String? readPolicy(String name) {
   });
 }
 
+// Why a standard user could change or swap the administrator's file, or null.
+// Administrators are not checked: they can change the policy itself.
+String? configFileProblem(String path) {
+  if (!Platform.isWindows) {
+    return _canAppend(path) ? 'can be changed by this user' : null;
+  }
+  if (runningAsAdmin()) return null;
+  if (isRemotePath(path)) return 'must be on a local drive';
+  final untrusted = notOwnedByAdmins(path);
+  if (untrusted != null) return 'is in a location not owned by administrators';
+  if (userCanModify(path)) return 'can be changed by this user';
+  return null;
+}
+
+final _advapi32 = DynamicLibrary.open('advapi32.dll');
+final _getNamedSecurityInfo = _advapi32.lookupFunction<
+  Uint32 Function(
+    Pointer<Utf16>,
+    Int32,
+    Uint32,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+  ),
+  int Function(
+    Pointer<Utf16>,
+    int,
+    int,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+    Pointer<Pointer>,
+  )
+>('GetNamedSecurityInfoW');
+final _convertSidToStringSid = _advapi32.lookupFunction<
+  Int32 Function(Pointer, Pointer<Pointer<Utf16>>),
+  int Function(Pointer, Pointer<Pointer<Utf16>>)
+>('ConvertSidToStringSidW');
+final _isUserAnAdmin = DynamicLibrary.open(
+  'shell32.dll',
+).lookupFunction<Int32 Function(), int Function()>('IsUserAnAdmin');
+
+const _seFileObject = 1;
+const _adminOwners = {
+  'S-1-5-18', // SYSTEM
+  'S-1-5-32-544', // Administrators
+  'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', // TrustedInstaller
+};
+
+@visibleForTesting
+bool runningAsAdmin() => _isUserAnAdmin() != 0;
+
+@visibleForTesting
+bool isRemotePath(String path) {
+  if (path.startsWith(r'\\') || path.startsWith('//')) return true;
+  if (!Platform.isWindows || path.length < 2 || path[1] != ':') return false;
+  return using(
+    (arena) =>
+        GetDriveType(
+          '${path.substring(0, 2)}\\'.toNativeUtf16(allocator: arena),
+        ) ==
+        DRIVE_REMOTE,
+  );
+}
+
+// The file and every folder above it, up to the drive root.
+List<String> _withFolders(String path) {
+  final chain = <String>[];
+  var current = File(path).absolute.path;
+  while (true) {
+    chain.add(current);
+    final parent = File(current).parent.path;
+    if (parent == current) return chain;
+    current = parent;
+  }
+}
+
+// A folder a user owns can be swapped even if its ACL looks right.
+@visibleForTesting
+String? notOwnedByAdmins(String path) {
+  for (final entry in _withFolders(path)) {
+    if (!_adminOwners.contains(_ownerSid(entry))) return entry;
+  }
+  return null;
+}
+
+String? _ownerSid(String path) => using((arena) {
+  final owner = arena<Pointer>();
+  final descriptor = arena<Pointer>();
+  final result = _getNamedSecurityInfo(
+    path.toNativeUtf16(allocator: arena),
+    _seFileObject,
+    OWNER_SECURITY_INFORMATION,
+    owner,
+    nullptr,
+    nullptr,
+    nullptr,
+    descriptor,
+  );
+  if (result != ERROR_SUCCESS) return null;
+  try {
+    final text = arena<Pointer<Utf16>>();
+    if (_convertSidToStringSid(owner.value, text) == 0) return null;
+    final sid = text.value.toDartString();
+    LocalFree(text.value);
+    return sid;
+  } finally {
+    LocalFree(descriptor.value);
+  }
+});
+
 // Whether this user could edit, replace or re-permission the file. CreateFile
 // fails if any requested right is missing, so each right is asked for alone.
+@visibleForTesting
 bool userCanModify(String path) {
   if (!Platform.isWindows) return _canAppend(path);
   return using((arena) {
@@ -61,7 +177,10 @@ bool userCanModify(String path) {
         flags,
         NULL,
       );
-      if (handle == INVALID_HANDLE_VALUE) return false;
+      if (handle == INVALID_HANDLE_VALUE) {
+        // Someone holding the file without sharing hides the answer.
+        return GetLastError() == ERROR_SHARING_VIOLATION;
+      }
       CloseHandle(handle);
       return true;
     }
@@ -74,11 +193,14 @@ bool userCanModify(String path) {
       WRITE_OWNER,
       DELETE,
     ];
+    // The drive root is skipped: only administrators control it.
     const folderRights = [FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER];
-    final folder = File(path).parent.path;
+    final folders = _withFolders(path).skip(1).toList()..removeLast();
     return fileRights.any((right) => opens(path, right)) ||
-        folderRights.any(
-          (right) => opens(folder, right, FILE_FLAG_BACKUP_SEMANTICS),
+        folders.any(
+          (folder) => folderRights.any(
+            (right) => opens(folder, right, FILE_FLAG_BACKUP_SEMANTICS),
+          ),
         );
   });
 }
