@@ -87,10 +87,9 @@ refuse a file that still runs from disk; the setup page shows why a config was r
 
 On Windows an administrator can pin the server so agents cannot change it: set the string value
 `ServerUrl` (an `https://` address) under `HKLM\SOFTWARE\Policies\Webitel\DeskTrack`, for
-example through Group Policy, Intune or
-`reg add HKLM\SOFTWARE\Policies\Webitel\DeskTrack /v ServerUrl /t REG_SZ /d https://your-host.webitel.com /f`.
-The pinned server overrides `server.baseUrl`, the app starts even without `config.json`, and
-**Upload Configuration** is hidden. Restart the app after changing the value.
+example through Group Policy or Intune. The pinned server overrides `server.baseUrl`, the app
+starts even without `config.json`, and **Upload Configuration** is hidden. Restart the app after
+changing the value. This is optional; setup steps are in [docs/server-policy.md](docs/server-policy.md).
 
 | Platform | Path |
 | --- | --- |
