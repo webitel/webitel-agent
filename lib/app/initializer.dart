@@ -194,7 +194,7 @@ class MissingConfigRoot extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       home: MissingConfigPage(
         errors: AppConfig.loadErrors,
-        pinned: AppConfig.pinnedServer != null,
+        pinned: AppConfig.managed,
       ),
     );
   }

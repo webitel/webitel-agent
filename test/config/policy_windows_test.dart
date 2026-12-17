@@ -16,7 +16,11 @@ void main() {
 
   // False when the test can't own the key: a real policy is set here, or
   // HKLM is not writable.
-  Future<bool> setValue(String type, String data) async {
+  Future<bool> setValue(
+    String type,
+    String data, {
+    String name = serverPolicyValue,
+  }) async {
     if (!ownKey) {
       markTestSkipped('$key exists or is not writable here');
       return false;
@@ -25,7 +29,7 @@ void main() {
       'add',
       key,
       '/v',
-      serverPolicyValue,
+      name,
       '/t',
       type,
       '/d',
@@ -60,5 +64,35 @@ void main() {
   test('a value of another type still locks, as an invalid server', () async {
     if (!await setValue('REG_DWORD', '1')) return;
     expect(readServerPolicy(), '');
+  });
+
+  test('the config file value is read on its own', () async {
+    const path = r'C:\ProgramData\Webitel\DeskTrack\config.json';
+    if (!await setValue('REG_SZ', path, name: configPolicyValue)) return;
+    expect(readConfigPolicy(), path);
+    expect(readServerPolicy(), isNull);
+  });
+
+  test('the config file path may use environment variables', () async {
+    const value = r'%ProgramData%\Webitel\DeskTrack\config.json';
+    if (!await setValue('REG_EXPAND_SZ', value, name: configPolicyValue)) {
+      return;
+    }
+    final data = Platform.environment['ProgramData'];
+    expect(readConfigPolicy(), '$data\\Webitel\\DeskTrack\\config.json');
+  });
+
+  test('a file this user created can be modified', () {
+    final dir = Directory.systemTemp.createTempSync('desk-modify');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}\\config.json')..writeAsStringSync('{}');
+    expect(userCanModify(file.path), isTrue);
+  });
+
+  test('a system file cannot be modified, even from an elevated shell', () {
+    final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+    final file = File('$root\\System32\\kernel32.dll');
+    expect(userCanModify(file.path), isFalse);
+    expect(file.existsSync(), isTrue);
   });
 }

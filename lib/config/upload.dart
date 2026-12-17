@@ -10,8 +10,8 @@ Future<bool> uploadConfig(
   required Future<bool> Function(String server, String? replaces) confirm,
   required Future<void> Function(Map<String, dynamic> json) save,
 }) async {
-  if (AppConfig.serverPinnedNow) {
-    await reject(const ['the server is set by your administrator']);
+  if (AppConfig.managedNow) {
+    await reject(const ['the configuration is managed by your administrator']);
     return false;
   }
   final check = AppConfig.check(content);

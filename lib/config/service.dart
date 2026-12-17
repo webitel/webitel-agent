@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:webitel_desk_track/config/model/app.dart';
 import 'package:webitel_desk_track/config/policy.dart' as policy;
@@ -32,10 +34,24 @@ class AppConfig {
   @visibleForTesting
   static String? Function() serverPolicy = policy.readServerPolicy;
 
+  @visibleForTesting
+  static String? Function() configPolicy = policy.readConfigPolicy;
+
+  @visibleForTesting
+  static bool Function(String path) canModify = policy.userCanModify;
+
   // Server pinned by an administrator; the file's server.baseUrl is ignored.
   static String? get pinnedServer => _pinnedServer;
-  static bool get serverPinnedNow => serverPolicy() != null;
   static String? _pinnedServer;
+
+  // Config file set by an administrator; the agent's own file is ignored.
+  static String? get managedFile => _managedFile;
+  static String? _managedFile;
+
+  // From the last load(); managedNow reads the policies again.
+  static bool get managed => _pinnedServer != null || _managedFile != null;
+  static bool get managedNow =>
+      serverPolicy() != null || configPolicy() != null;
 
   // Why the last load() found no usable config; empty when the file is missing.
   static List<String> get loadErrors => _loadErrors;
@@ -44,8 +60,11 @@ class AppConfig {
   @visibleForTesting
   static void resetForTest() {
     serverPolicy = () => null;
+    configPolicy = () => null;
+    canModify = policy.userCanModify;
     _cache = null;
     _pinnedServer = null;
+    _managedFile = null;
     _loadErrors = const [];
   }
 
@@ -67,7 +86,21 @@ class AppConfig {
     _loadErrors = const [];
     try {
       _pinnedServer = serverPolicy();
-      final file = await _getConfigFile(customPath);
+      _managedFile = configPolicy();
+      final managedPath = _managedFile;
+      if (managedPath != null) {
+        final error = await _managedFileError(managedPath);
+        if (error != null) {
+          logger.error('[AppConfig] Configuration rejected: $error');
+          _loadErrors = [error];
+          _cache = null;
+          return null;
+        }
+      }
+      final file =
+          managedPath != null
+              ? File(managedPath)
+              : await _getConfigFile(customPath);
 
       Object? decoded = <String, dynamic>{};
       if (await file.exists()) {
@@ -80,13 +113,16 @@ class AppConfig {
 
       final json =
           decoded is Map<String, dynamic> ? _withPolicy(decoded) : decoded;
-      // On disk only the server and unreadable fields block: stricter checks
-      // here would stop working installs after an update.
-      var errors = AppConfigModel.validateServer(json);
+      // The agent's file blocks only on the server and unreadable fields, so
+      // updates keep working installs; the administrator's file gets all checks.
+      var errors =
+          managedPath != null
+              ? AppConfigModel.validate(json)
+              : AppConfigModel.validateServer(json);
       if (errors.isNotEmpty && _pinnedServer != null && json is Map) {
         errors = [
           'the server set by the administrator '
-              '(HKLM\\${policy.serverPolicyKey}\\${policy.serverPolicyValue}) '
+              '(HKLM\\${policy.policyKey}\\${policy.serverPolicyValue}) '
               'must be an https:// address',
         ];
       }
@@ -162,6 +198,9 @@ class AppConfig {
 
   /// Saves the provided JSON map to the local config file and updates cache.
   static Future<void> save(Map<String, dynamic> json) async {
+    if (managedNow) {
+      throw StateError('the configuration is managed by the administrator');
+    }
     final errors = AppConfigModel.validate(json);
     if (errors.isNotEmpty) throw FormatException(errors.join('; '));
     try {
@@ -179,6 +218,27 @@ class AppConfig {
       logger.error('[AppConfig] Failed to save configuration', e, st);
       rethrow;
     }
+  }
+
+  static String get _configPolicyName =>
+      'HKLM\\${policy.policyKey}\\${policy.configPolicyValue}';
+
+  // Why the administrator's config file can't be used, or null.
+  static Future<String?> _managedFileError(String path) async {
+    if (path.isEmpty || !p.isAbsolute(path)) {
+      return 'the configuration file set by the administrator '
+          '($_configPolicyName) must be a full path';
+    }
+    final file = File(path);
+    if (!await file.exists()) {
+      return 'the configuration file set by the administrator was not found: '
+          '$path';
+    }
+    if (canModify(path)) {
+      return 'the configuration file set by the administrator can be changed '
+          'by this user; only administrators may write to it: $path';
+    }
+    return null;
   }
 
   /// Helper to resolve the correct config file path.
