@@ -105,7 +105,7 @@ class TrayService with TrayListener {
       MenuItem.separator(),
       MenuItem(key: 'open', label: 'Open'),
       MenuItem.separator(),
-      if (AppConfig.pinnedServer == null) ...[
+      if (!AppConfig.managed) ...[
         MenuItem(key: 'upload_config', label: 'Upload Configuration'),
         MenuItem.separator(),
       ],

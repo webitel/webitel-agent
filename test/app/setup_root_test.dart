@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webitel_desk_track/app/initializer.dart';
+import 'package:webitel_desk_track/config/service.dart';
 import 'package:webitel_desk_track/presentation/page/missing_config.dart';
 
 void main() {
@@ -34,5 +35,18 @@ void main() {
     await tester.pump();
     expect(find.byType(MissingConfigPage), findsNothing);
     expect(find.byType(AuthGate), findsOneWidget);
+  });
+
+  testWidgets('a managed config sends the agent to the administrator', (
+    tester,
+  ) async {
+    AppConfig.resetForTest();
+    AppConfig.configPolicy = () => 'config.json';
+    await AppConfig.load();
+    addTearDown(AppConfig.resetForTest);
+
+    await tester.pumpWidget(const MissingConfigRoot());
+    expect(find.textContaining('full path'), findsOneWidget);
+    expect(find.text('Please contact your administrator.'), findsOneWidget);
   });
 }

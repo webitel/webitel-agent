@@ -59,6 +59,14 @@ void main() {
     expect(saved, isEmpty);
   });
 
+  test('an administrator config file refuses every upload', () async {
+    AppConfig.configPolicy = () => r'C:\ProgramData\Webitel\config.json';
+    expect(await upload(configFor('https://desk.example.com')), isFalse);
+    expect(rejected.single.single, contains('administrator'));
+    expect(asked, isEmpty);
+    expect(saved, isEmpty);
+  });
+
   test('a save that fails is reported to the agent', () async {
     final result = await uploadConfig(
       configFor('https://desk.example.com'),

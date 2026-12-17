@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webitel_desk_track/config/model/app.dart';
+import 'package:webitel_desk_track/config/policy.dart' as policy;
 import 'package:webitel_desk_track/config/service.dart';
 
 Map<String, dynamic> validConfig() => {
@@ -282,5 +283,121 @@ void main() {
       expect(loaded?.baseUrl, 'https://desk.example.com');
       expect(AppConfig.pinnedServer, isNull);
     });
+  });
+
+  group('administrator config file', () {
+    late Directory dir;
+    late String agentFile;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('desk-managed');
+      agentFile = '${dir.path}/agent.json';
+      File(
+        agentFile,
+      ).writeAsStringSync(jsonEncode(withServer('https://agent.example.com')));
+      AppConfig.fileProblem = (_) => null;
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    String adminFile(Object json) {
+      final file = File('${dir.path}/admin.json')
+        ..writeAsStringSync(jsonEncode(json));
+      return file.path;
+    }
+
+    test('replaces the agent file', () async {
+      final path = adminFile(withServer('https://admin.example.com'));
+      AppConfig.configPolicy = () => path;
+
+      final loaded = await AppConfig.load(customPath: agentFile);
+      expect(loaded?.baseUrl, 'https://admin.example.com');
+      expect(loaded?.webrtcIceTransportPolicy, 'relay');
+      expect(AppConfig.managed, isTrue);
+      expect(AppConfig.managedFile, path);
+    });
+
+    test('a pinned server still overrides it', () async {
+      final path = adminFile(withServer('https://admin.example.com'));
+      AppConfig.configPolicy = () => path;
+      AppConfig.serverPolicy = () => 'https://pinned.example.com';
+
+      final loaded = await AppConfig.load(customPath: agentFile);
+      expect(loaded?.baseUrl, 'https://pinned.example.com');
+    });
+
+    for (final (name, value, message) in [
+      ('an unusable value', '', 'full path'),
+      ('a relative path', 'config.json', 'full path'),
+      ('a missing file', '/nonexistent/desk/config.json', 'not found'),
+    ]) {
+      test('$name locks without falling back to the agent file', () async {
+        AppConfig.configPolicy = () => value;
+
+        expect(await AppConfig.load(customPath: agentFile), isNull);
+        expect(AppConfig.loadErrors.single, contains(message));
+        expect(AppConfig.managed, isTrue);
+      });
+    }
+
+    test('a file the agent can change is refused', () async {
+      final path = adminFile(validConfig());
+      AppConfig.configPolicy = () => path;
+      AppConfig.fileProblem =
+          (p) => p == path ? 'can be changed by this user' : null;
+
+      expect(await AppConfig.load(customPath: agentFile), isNull);
+      expect(AppConfig.loadErrors.single, contains('can be changed'));
+    });
+
+    test('gets every check, unlike the agent file', () async {
+      final config = validConfig();
+      config['webrtc']['iceTransportPolicy'] = 'nearest';
+      File(agentFile).writeAsStringSync(jsonEncode(config));
+      expect(await AppConfig.load(customPath: agentFile), isNotNull);
+
+      AppConfig.configPolicy = () => adminFile(config);
+      expect(await AppConfig.load(customPath: agentFile), isNull);
+      expect(AppConfig.loadErrors.single, contains('iceTransportPolicy'));
+    });
+
+    test('with a pinned server, other mistakes keep their own text', () async {
+      final config = validConfig();
+      config['webrtc']['iceTransportPolicy'] = 'nearest';
+      AppConfig.configPolicy = () => adminFile(config);
+      AppConfig.serverPolicy = () => 'https://pinned.example.com';
+
+      expect(await AppConfig.load(customPath: agentFile), isNull);
+      expect(AppConfig.loadErrors.single, contains('iceTransportPolicy'));
+
+      AppConfig.serverPolicy = () => 'http://pinned.example.com';
+      expect(await AppConfig.load(customPath: agentFile), isNull);
+      expect(AppConfig.loadErrors, hasLength(2));
+      expect(AppConfig.loadErrors.first, contains('ServerUrl'));
+      expect(AppConfig.loadErrors.last, contains('iceTransportPolicy'));
+    });
+
+    test('nothing can be saved over it', () async {
+      AppConfig.configPolicy = () => adminFile(validConfig());
+      expect(() => AppConfig.save(validConfig()), throwsStateError);
+    });
+  });
+
+  test('a full path names a drive or a share', () {
+    for (final path in [
+      r'C:\ProgramData\Webitel\config.json',
+      'c:/ProgramData/config.json',
+      r'\\server\share\config.json',
+    ]) {
+      expect(policy.isFullPath(path), isTrue, reason: path);
+    }
+    for (final path in [
+      '',
+      'config.json',
+      r'\ProgramData\Webitel\config.json',
+      r'C:config.json',
+      '/etc/config.json',
+    ]) {
+      expect(policy.isFullPath(path), isFalse, reason: path);
+    }
+    expect(policy.isFullPath('/etc/config.json', windows: false), isTrue);
   });
 }
