@@ -381,38 +381,23 @@ void main() {
     });
   });
 
-  group(
-    'configFileProblem on macOS and Linux',
-    skip: Platform.isWindows ? 'see policy_windows_test.dart' : null,
-    () {
-      late Directory dir;
-      setUp(() => dir = Directory.systemTemp.createTempSync('desk-modify'));
-      tearDown(() {
-        Process.runSync('chmod', ['-R', 'u+w', dir.path]);
-        dir.deleteSync(recursive: true);
-      });
-
-      test('is true for the agent\'s own file', () {
-        final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
-        expect(
-          policy.configFileProblem(file.path),
-          'can be changed by this user',
-        );
-      });
-
-      test(
-        'is false for a read-only file',
-        () {
-          final file = File('${dir.path}/config.json')..writeAsStringSync('{}');
-          Process.runSync('chmod', ['444', file.path]);
-          expect(policy.configFileProblem(file.path), isNull);
-          expect(file.readAsStringSync(), '{}');
-        },
-        skip:
-            Platform.environment['USER'] == 'root'
-                ? 'root writes anything'
-                : null,
-      );
-    },
-  );
+  test('a full path names a drive or a share', () {
+    for (final path in [
+      r'C:\ProgramData\Webitel\config.json',
+      'c:/ProgramData/config.json',
+      r'\\server\share\config.json',
+    ]) {
+      expect(policy.isFullPath(path), isTrue, reason: path);
+    }
+    for (final path in [
+      '',
+      'config.json',
+      r'\ProgramData\Webitel\config.json',
+      r'C:config.json',
+      '/etc/config.json',
+    ]) {
+      expect(policy.isFullPath(path), isFalse, reason: path);
+    }
+    expect(policy.isFullPath('/etc/config.json', windows: false), isTrue);
+  });
 }

@@ -50,18 +50,15 @@ String? readPolicy(String name) {
 // Why a standard user could change or swap the administrator's file, or null.
 // Administrators are not checked: they can change the policy itself.
 String? configFileProblem(String path) {
-  if (!Platform.isWindows) {
-    return _canAppend(path) ? 'can be changed by this user' : null;
-  }
-  if (isAdmin()) return null;
+  if (!Platform.isWindows || isAdmin()) return null;
   if (isRemotePath(path)) return 'must be on a local drive';
   final link = linkOnPath(path);
   if (link != null) return 'is reached through a link: $link';
-  final untrusted = notOwnedByAdmins(path);
+  final untrusted = itemNotOwnedByAdmins(path);
   if (untrusted != null) {
     return 'is in a location not owned by administrators: $untrusted';
   }
-  final writable = userCanModify(path);
+  final writable = modifiableItem(path);
   if (writable != null) return 'can be changed by this user: $writable';
   return null;
 }
@@ -111,6 +108,12 @@ bool runningAsAdmin() => _isUserAnAdmin() != 0;
 @visibleForTesting
 bool Function() isAdmin = runningAsAdmin;
 
+// Drive-relative paths like \x\config.json depend on the current drive.
+bool isFullPath(String path, {bool windows = true}) =>
+    windows
+        ? RegExp(r'^([A-Za-z]:[\\/]|\\\\)').hasMatch(path)
+        : path.startsWith('/');
+
 @visibleForTesting
 bool isRemotePath(String path) {
   if (path.startsWith(r'\\') || path.startsWith('//')) return true;
@@ -151,7 +154,7 @@ String? linkOnPath(String path) => using((arena) {
 
 // A folder a user owns can be swapped even if its ACL looks right.
 @visibleForTesting
-String? notOwnedByAdmins(String path) {
+String? itemNotOwnedByAdmins(String path) {
   for (final entry in _withFolders(path)) {
     final owner = _ownerSid(entry);
     if (!_adminOwners.contains(owner)) {
@@ -189,8 +192,7 @@ String? _ownerSid(String path) => using((arena) {
 // Where and how this user could edit, replace or re-permission the file. Each
 // right is asked for alone: CreateFile fails if any requested one is missing.
 @visibleForTesting
-String? userCanModify(String path) {
-  if (!Platform.isWindows) return _canAppend(path) ? path : null;
+String? modifiableItem(String path) {
   return using((arena) {
     bool opens(String target, int access, [int flags = 0]) {
       final handle = CreateFile(
@@ -218,7 +220,6 @@ String? userCanModify(String path) {
       WRITE_OWNER: 'take ownership',
       DELETE: 'delete',
     };
-    // The drive root is skipped: only administrators control it.
     const folderRights = {
       FILE_DELETE_CHILD: 'delete files in it',
       WRITE_DAC: 'change permissions',
@@ -227,6 +228,7 @@ String? userCanModify(String path) {
     for (final MapEntry(key: right, value: name) in fileRights.entries) {
       if (opens(path, right)) return '$path ($name)';
     }
+    // Root skipped: a top folder swapped there fails the owner check.
     final folders = _withFolders(path).skip(1).toList()..removeLast();
     for (final folder in folders) {
       for (final MapEntry(key: right, value: name) in folderRights.entries) {
@@ -237,13 +239,4 @@ String? userCanModify(String path) {
     }
     return null;
   });
-}
-
-bool _canAppend(String path) {
-  try {
-    File(path).openSync(mode: FileMode.append).closeSync();
-    return true;
-  } on FileSystemException {
-    return false;
-  }
 }

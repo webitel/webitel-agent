@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:webitel_desk_track/config/model/app.dart';
 import 'package:webitel_desk_track/config/policy.dart' as policy;
@@ -227,7 +226,7 @@ class AppConfig {
 
   // Why the administrator's config file can't be used, or null.
   static Future<String?> _managedFileError(String path) async {
-    if (path.isEmpty || !p.isAbsolute(path)) {
+    if (!policy.isFullPath(path, windows: Platform.isWindows)) {
       return 'the configuration file set by the administrator '
           '($_configPolicyName) must be a full path';
     }
