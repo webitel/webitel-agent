@@ -4,6 +4,33 @@ import 'package:webitel_desk_track/ws/handlers/call_handler.dart';
 const _callId = '11111111-2222-4333-8444-555555555555';
 const _otherCallId = '66666666-7777-4888-8999-000000000000';
 
+// An inbound call from a queue: the attempt comes with the call itself.
+Map<String, dynamic> _queueCall(
+  String event, {
+  String id = _callId,
+  Object attemptId = 77,
+  bool reporting = false,
+}) => {
+  'event': 'call',
+  'data': {
+    'call': {
+      'id': id,
+      'event': event,
+      'data': {
+        'direction': 'inbound',
+        'record_screen': true,
+        'queue': {'attempt_id': attemptId, 'reporting': reporting},
+      },
+    },
+  },
+};
+
+// The server omits the attempt when the wrap-up of a channel times out.
+Map<String, dynamic> _freeChannel(String agentChannel) => {
+  'event': 'channel',
+  'data': {'channel': agentChannel, 'status': 'waiting'},
+};
+
 // A manual outbound call event: no task, no queue data.
 Map<String, dynamic> _call(
   String event, {
@@ -243,6 +270,210 @@ void main() {
     channel(_channel('waiting'));
     expect(handler.activeCalls, isEmpty);
     expect(updates, [(true, _callId), (false, null)]);
+  });
+
+  group('waiting without an attempt', () {
+    void queueCall({
+      String id = _callId,
+      Object attemptId = 77,
+      bool reporting = false,
+    }) {
+      call(
+        _queueCall(
+          'ringing',
+          id: id,
+          attemptId: attemptId,
+          reporting: reporting,
+        ),
+      );
+      channel(
+        _distribute(
+          agentChannelId: id,
+          attemptId: attemptId,
+          agentChannel: 'call',
+          hasReporting: reporting,
+        ),
+      );
+      channel(_channel('bridged', attemptId: attemptId, agentChannel: 'call'));
+    }
+
+    test('ends a queue call whose hangup was lost, and the next call '
+        'starts a new recording', () {
+      queueCall();
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls, isEmpty);
+      expect(updates, [(true, _callId), (false, null)]);
+
+      queueCall(id: _otherCallId, attemptId: 78);
+      expect(updates.last, (true, _otherCallId));
+      expect(updates, hasLength(3));
+    });
+
+    test('ends a lost call that follows a completed one', () {
+      queueCall();
+      call(_queueCall('hangup'));
+      channel(_channel('wrap_time', attemptId: 77, agentChannel: 'call'));
+      channel(_freeChannel('call'));
+
+      queueCall(id: _otherCallId, attemptId: 78);
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls, isEmpty);
+      expect(updates.last, (false, null));
+    });
+
+    test('keeps a call placed during the wrap-up of the previous one', () {
+      for (final wrapUp in ['wrap_time', 'missed']) {
+        handler.clear();
+        updates.clear();
+        queueCall();
+        channel(_channel(wrapUp, attemptId: 77, agentChannel: 'call'));
+        queueCall(id: _otherCallId, attemptId: 78);
+        updates.clear();
+
+        channel(_freeChannel('call'));
+        expect(handler.activeCalls.single['callId'], _otherCallId);
+        expect(updates, isEmpty, reason: wrapUp);
+
+        channel(_freeChannel('call'));
+        expect(updates, [(false, null)], reason: 'that wrap-up is over');
+      }
+    });
+
+    test('keeps such a call when a chat ends in the meantime', () {
+      queueCall();
+      channel(_channel('wrap_time', attemptId: 77, agentChannel: 'call'));
+      queueCall(id: _otherCallId, attemptId: 78);
+      channel(_channel('waiting', attemptId: 90, agentChannel: 'chat'));
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls.single['callId'], _otherCallId);
+    });
+
+    test('keeps a call distributed again with the attempt that was missed', () {
+      queueCall();
+      channel(_channel('missed', attemptId: 77, agentChannel: 'call'));
+      queueCall(id: _otherCallId);
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls.single['callId'], _otherCallId);
+    });
+
+    test('ends a lost call after the next call completes', () {
+      queueCall();
+      queueCall(id: _otherCallId, attemptId: 78);
+      call(_queueCall('hangup', id: _otherCallId, attemptId: 78));
+      channel(_channel('wrap_time', attemptId: 78, agentChannel: 'call'));
+      expect(handler.screenRecordingActive, isTrue);
+
+      channel(_freeChannel('call'));
+      expect(updates, [(true, _callId), (false, null)]);
+    });
+
+    test('ends a lost call after a cancelled attempt', () {
+      queueCall();
+      channel(_channel('wrap_time', attemptId: 77, agentChannel: 'call'));
+      channel(_channel('offering', attemptId: 78, agentChannel: 'call'));
+      channel(_channel('waiting', attemptId: 78, agentChannel: 'call'));
+
+      queueCall(id: _otherCallId, attemptId: 79);
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls, isEmpty);
+    });
+
+    test('keeps an outbound call when a second one has ended', () {
+      call(_call('update'));
+      channel(_distribute());
+      call(_call('update', id: _otherCallId));
+      channel(_distribute(agentChannelId: _otherCallId, attemptId: 734640));
+      call(_call('hangup', id: _otherCallId));
+      channel(_channel('wrap_time', attemptId: 734640));
+
+      channel(_freeChannel('out_call'));
+      expect(handler.activeCalls.single['callId'], _callId);
+      expect(updates, [(true, _callId)]);
+    });
+
+    test('ends post-processing that was never confirmed', () {
+      queueCall(reporting: true);
+      call(_queueCall('hangup'));
+      expect(handler.screenRecordingActive, isTrue);
+
+      channel(_freeChannel('call'));
+      expect(handler.postProcessing, isEmpty);
+      expect(updates, [(true, _callId), (false, null)]);
+    });
+
+    test('ends the call when distribute was not received', () {
+      call(_queueCall('ringing'));
+      channel(_channel('bridged', attemptId: 77, agentChannel: 'call'));
+      channel(_freeChannel('call'));
+      expect(updates, [(true, _callId), (false, null)]);
+    });
+
+    test('keeps an outbound call with an attempt', () {
+      call(_call('update'));
+      channel(_distribute());
+      channel(_freeChannel('call'));
+      channel(_freeChannel('out_call'));
+      channel(_freeChannel('chat'));
+      expect(handler.activeCalls, hasLength(1));
+      expect(updates, [(true, _callId)]);
+    });
+
+    test('keeps a manual call that has no attempt', () {
+      call(_call('update'));
+      channel(_freeChannel('call'));
+      channel(_freeChannel('out_call'));
+      expect(updates, [(true, _callId)]);
+    });
+
+    test('ends only the lost call when a manual call is in progress', () {
+      queueCall();
+      call(_call('update', id: _otherCallId));
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls.single['callId'], _otherCallId);
+      expect(updates, [(true, _callId)]);
+    });
+
+    test('drops the pending binding of its channel', () {
+      channel(_distribute(agentChannel: 'call'));
+      channel(_freeChannel('call'));
+      call(_call('update'));
+      expect(handler.postProcessing, isEmpty);
+    });
+
+    test('changes nothing for another status', () {
+      queueCall();
+      channel({
+        'event': 'channel',
+        'data': {'channel': 'call', 'status': 'bridged'},
+      });
+      expect(updates, [(true, _callId)]);
+    });
+
+    test('changes nothing when no channel is given', () {
+      queueCall();
+      channel({
+        'event': 'channel',
+        'data': {'status': 'waiting'},
+      });
+      expect(updates, [(true, _callId)]);
+    });
+
+    test('keeps a call known only from call events since clear', () {
+      queueCall();
+      handler.clear();
+      call(_queueCall('update'));
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls, hasLength(1));
+    });
+
+    test('clear forgets the wrap-up of a previous session', () {
+      queueCall();
+      channel(_channel('wrap_time', attemptId: 77, agentChannel: 'call'));
+      handler.clear();
+      queueCall(attemptId: 78);
+      channel(_freeChannel('call'));
+      expect(handler.activeCalls, isEmpty);
+    });
   });
 
   test('a malformed distribute payload is ignored without throwing', () {
