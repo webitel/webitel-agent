@@ -62,7 +62,7 @@ Key source paths:
 
 All capture uses WebRTC APIs — no FFmpeg involved in recording:
 
-- **Screen video** — `getDisplayMedia` at **15 fps** hardcoded via `frameRate: 15.0`
+- **Screen video** — `getDisplayMedia` for each screen (`deviceId: { exact: source.id }`) at **15 fps** hardcoded via `frameRate: 15.0`
 - **Loopback audio** — `getDisplayMedia({ audio: true })` via `ApplicationLoopbackCapturer` (Windows 10 20H2+)
 - **Microphone** — `getUserMedia({ audio: true })` as a separate RTP track
 
