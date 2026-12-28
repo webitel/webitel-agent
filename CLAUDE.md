@@ -34,8 +34,8 @@ Key service paths:
 
 Audio and video are captured via WebRTC APIs:
 
-- **Screen video** — `getDisplayMedia({ video: { mandatory: { frameRate: 15 } } })` — 15 fps hardcoded
-- **Loopback audio** — `getDisplayMedia({ audio: true })` — system audio via `ApplicationLoopbackCapturer` (Windows 10 20H2+, `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`)
+- **Screen video** — `getDisplayMedia({ video: { deviceId: { exact: source.id }, mandatory: { frameRate: 15 } } })` per screen — 15 fps hardcoded; a plain string `deviceId` is ignored on Windows
+- **Loopback audio** — `getDisplayMedia({ audio: true })` — system audio via `ApplicationLoopbackCapturer`, requested until one screen provides it (a new session stops the previous one; Windows 10 20H2+, `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`)
 - **Microphone** — `getUserMedia({ audio: true })` — agent mic as separate WebRTC track
 
 Both audio tracks (loopback + mic) and the video track are sent as proper RTP streams to the recording server via `StreamRecorder`.

@@ -49,6 +49,15 @@ class CallHandler {
   // agent_channel_id → attempt with reporting; outbound calls carry no task.
   final Map<String, String> _reportingAttemptByChannel = {};
 
+  // A queue gives the agent one call at a time; `out_call` may hold several.
+  static const _queueChannel = 'call';
+
+  // Attempts of [_queueChannel] that have not ended yet.
+  final Set<String> _queueAttempts = {};
+
+  // Attempts still open when the last wrap-up began, null once it is closed.
+  Set<String>? _openBeforeWrapUp;
+
   /// Current recording state derived from [_activeCalls] and [_postProcessing].
   bool _screenRecordingActive = false;
 
@@ -308,6 +317,7 @@ class CallHandler {
     }
 
     final status = channel['status']?.toString();
+    final agentChannel = channel['channel']?.toString();
     final distribute = channel['distribute'];
     final attemptId =
         (channel['attempt_id'] ??
@@ -317,18 +327,25 @@ class CallHandler {
     logger.debug(
       '[CHANNEL_EVENT] ──────────────────────────────────────────\n'
       '  status    = $status\n'
+      '  channel   = $agentChannel\n'
       '  attemptId = $attemptId\n'
       '  activeCalls      = ${_activeCalls.length}\n'
       '  postProcessing   = ${_postProcessing.map((p) => p["attempt_id"]).toList()}',
     );
 
     if (attemptId == null) {
-      logger.debug(
-        '[CHANNEL_EVENT] No attempt_id in payload (status=$status) — skipping',
-      );
+      if (status == 'waiting' && agentChannel == _queueChannel) {
+        _endLostAttempts();
+      } else {
+        logger.debug(
+          '[CHANNEL_EVENT] No attempt_id in payload (status=$status) — skipping',
+        );
+      }
       _evaluateState(onUpdate, null);
       return;
     }
+
+    if (agentChannel == _queueChannel) _queueAttempts.add(attemptId);
 
     // Distribution: remember that this attempt ends with post-processing.
     if (status == 'distribute' && distribute is Map) {
@@ -376,28 +393,44 @@ class CallHandler {
     // Transition: active processing → finished
     // -------------------------------------------------------------------------
     if (const {'missed', 'waiting', 'wrap_time'}.contains(status)) {
-      _reportingAttemptByChannel.removeWhere((_, a) => a == attemptId);
-      final beforePost = _postProcessing.length;
-      _postProcessing.removeWhere((p) => p['attempt_id'] == attemptId);
-      final removedPost = beforePost - _postProcessing.length;
-
-      // FIX: If agent returns to 'waiting', force clear any active call
-      // associated with this attemptId. This handles cases where 'hangup'
-      // failed to clean up activeCalls due to ID mismatch.
-      final beforeActive = _activeCalls.length;
-      _activeCalls.removeWhere((c) => c['attempt_id'] == attemptId);
-      final removedActive = beforeActive - _activeCalls.length;
-
-      if (removedPost > 0 || removedActive > 0) {
-        logger.info(
-          '[CHANNEL_EVENT] ✔ Cleanup finished for attempt=$attemptId\n'
-          '  status=$status | removedPost=$removedPost | removedActive=$removedActive\n'
-          '  activeCalls.length=${_activeCalls.length}',
-        );
+      _endAttempt(attemptId, status);
+      if (agentChannel == _queueChannel) {
+        _openBeforeWrapUp = status == 'waiting' ? null : {..._queueAttempts};
       }
     }
 
     _evaluateState(onUpdate, null);
+  }
+
+  // The event may close an earlier wrap-up: a call placed after that wrap-up
+  // began is still live and must stay.
+  void _endLostAttempts() {
+    final lost = _openBeforeWrapUp ?? {..._queueAttempts};
+    _openBeforeWrapUp = null;
+    for (final attemptId in lost) {
+      _endAttempt(attemptId, 'waiting');
+    }
+  }
+
+  void _endAttempt(String attemptId, String? status) {
+    _queueAttempts.remove(attemptId);
+    _reportingAttemptByChannel.removeWhere((_, a) => a == attemptId);
+    final beforePost = _postProcessing.length;
+    _postProcessing.removeWhere((p) => p['attempt_id'] == attemptId);
+    final removedPost = beforePost - _postProcessing.length;
+
+    // The hangup may be lost or carry another id, so end the call here too.
+    final beforeActive = _activeCalls.length;
+    _activeCalls.removeWhere((c) => c['attempt_id'] == attemptId);
+    final removedActive = beforeActive - _activeCalls.length;
+
+    if (removedPost > 0 || removedActive > 0) {
+      logger.info(
+        '[CHANNEL_EVENT] ✔ Cleanup finished for attempt=$attemptId\n'
+        '  status=$status | removedPost=$removedPost | removedActive=$removedActive\n'
+        '  activeCalls.length=${_activeCalls.length}',
+      );
+    }
   }
 
   void _preRegisterPostProcessing(String attemptId, String? rootCallId) {
@@ -466,6 +499,8 @@ class CallHandler {
     _postProcessing.clear();
     _segmentToRoot.clear();
     _reportingAttemptByChannel.clear();
+    _queueAttempts.clear();
+    _openBeforeWrapUp = null;
     _screenRecordingActive = false;
 
     logger.info('[CALL_HANDLER] ✘ All state cleared');
